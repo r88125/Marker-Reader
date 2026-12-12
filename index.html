@@ -37,6 +37,8 @@ mark{color:#222;border-radius:2px}
  #memoBox{margin:0 -16px 8px}
  #lower .pane{max-width:none}
 }
+#reset{color:#c0334d;border-color:#c0334d}
+#reset.arm{background:#c0334d;color:#fff}
 #printArea{display:none}
 @media print{
  @page{size:A4;margin:15mm}
@@ -56,6 +58,7 @@ mark{color:#222;border-radius:2px}
  <div id="msg" role="status"></div>
  <button id="word">Word出力</button> <button id="pdf">PDF出力</button> <button id="csv">CSV保存</button> <button id="copy">CSVをコピー</button>
  <ul id="list"></ul>
+ <p><button id="reset">リセット</button></p>
 </section>
 <div id="printArea"></div>
 <div id="bar"><span id="grip">⠿</span><button class="y" data-c="y" aria-label="黄"></button><button class="g" data-c="g" aria-label="緑"></button><button class="r" data-c="r" aria-label="赤"></button><button data-c="" aria-label="消す">消</button></div>
@@ -65,7 +68,8 @@ const today=()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');return d.getF
 const stamp=()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');return 'markers_'+z(d.getFullYear()%100)+z(d.getMonth()+1)+z(d.getDate())};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let doc=load('doc',{src:'',paras:['下の欄にリンクか本文を貼って「表示」を押してください。','文章を長押しで選択してから、ツールバーの色を押すとマーカーが付きます。ツールバーは ⠿ をドラッグして移動できます。']});
+const DEF={src:'',paras:['下の欄にリンクか本文を貼って「表示」を押してください。','文章を長押しで選択してから、ツールバーの色を押すとマーカーが付きます。ツールバーは ⠿ をドラッグして移動できます。']};
+let doc=load('doc',DEF);
 let marks=load('marks',[]), last=null;
 function render(){
   $('reader').replaceChildren(...doc.paras.map((t,i)=>{
@@ -221,6 +225,17 @@ $('pdf').onclick=()=>{
   const old=document.title;document.title=stamp();
   addEventListener('afterprint',()=>{document.title=old},{once:true});
   setTimeout(()=>window.print(),50);
+};
+
+let resetT;
+$('reset').onclick=()=>{
+  const b=$('reset');
+  if(!b.classList.contains('arm')){b.classList.add('arm');b.textContent='もう一度押すと、本文・マーカー・メモがすべて消えます';
+    resetT=setTimeout(()=>{b.classList.remove('arm');b.textContent='リセット'},5000);return}
+  clearTimeout(resetT);b.classList.remove('arm');b.textContent='リセット';
+  marks=[];doc=JSON.parse(JSON.stringify(DEF));last=null;
+  ['marks','doc','memo','memoDate'].forEach(k=>{try{localStorage.removeItem(k)}catch{}});
+  $('memo').value='';$('url').value='';getSelection().removeAllRanges();render();$('reader').scrollTop=0;$('msg').textContent='リセットしました';
 };
 render();
 </script></body></html>
