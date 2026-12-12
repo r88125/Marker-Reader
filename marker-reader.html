@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>マーカーリーダー</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:#fff;color:#222}
+body{display:flex;flex-direction:column;height:100dvh}
+.pane{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;min-height:0}
+#reader{flex:0 0 50%;padding:12px 16px 60px;line-height:1.8}
+#split{flex:0 0 22px;display:flex;align-items:center;justify-content:center;background:#eef1f5;border-block:1px solid #ccd;touch-action:none;cursor:row-resize;user-select:none;-webkit-user-select:none}
+#split span{width:44px;height:5px;border-radius:3px;background:#99a}
+#reader p{margin:0 0 .9em;white-space:pre-wrap;overflow-wrap:anywhere}
+#input{display:flex;gap:6px;padding:8px;background:#eef1f5;border-radius:10px;margin-bottom:8px}
+input,textarea,button{font:inherit;font-size:16px;border:1px solid #bbc;border-radius:8px;padding:8px;background:#fff;color:#222}
+#url{flex:1;min-width:0}
+#lower{flex:1;padding:8px 12px 24px}
+textarea{width:100%;min-height:70px}
+#memo{display:block;margin:0;border-radius:0;border-width:0 0 1px 0;min-height:90px}
+#memoBox{margin:-8px -12px 8px}
+#input #url{min-height:0;resize:none}
+li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eee}
+li span{flex:1;overflow-wrap:anywhere}
+ul{list-style:none;padding:0}
+mark{color:#222;border-radius:2px}
+.y{background:#ffe866}.g{background:#a8ecb0}.r{background:#f4b7c0}
+#bar{position:fixed;right:8px;top:42%;display:flex;gap:6px;align-items:center;padding:6px;background:#222;border-radius:30px;box-shadow:0 3px 10px #0005;z-index:9}
+#bar button{width:40px;height:40px;border-radius:50%;padding:0;border:0}
+#grip{color:#fff;padding:8px;touch-action:none;cursor:move;user-select:none;-webkit-user-select:none}
+#msg{font-size:13px;color:#666}
+#printArea{display:none}
+@media print{
+ @page{size:A4;margin:15mm}
+ html,body{height:auto;overflow:visible;display:block;background:#fff}
+ body>*:not(#printArea){display:none!important}
+ #printArea{display:block;font-size:11pt;line-height:1.8;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ #printArea h2{font-size:13pt;margin:0 0 .5em}
+ #printArea p{margin:0 0 .8em;white-space:pre-wrap;overflow-wrap:anywhere}
+ #printArea .src{color:#555;font-size:9pt;word-break:break-all}
+ #printArea .memo{break-before:page;page-break-before:always}
+}
+</style></head><body>
+<section id="reader" class="pane"></section>
+<div id="split" role="separator" aria-label="本文の表示域を調整"><span></span></div>
+<section id="lower" class="pane">
+ <div id="memoBox"><textarea id="memo" placeholder="メモ入力欄"></textarea></div>
+ <details><summary>本文を直接貼り付ける</summary><textarea id="paste"></textarea><button id="usePaste">表示</button></details>
+ <form id="input"><textarea id="url" rows="2" placeholder="リンク または 本文を貼り付け"></textarea><button>表示</button></form>
+ <div id="msg" role="status"></div>
+ <button id="word">Word出力</button> <button id="pdf">PDF出力</button> <button id="csv">CSV保存</button> <button id="copy">CSVをコピー</button>
+ <ul id="list"></ul>
+</section>
+<div id="printArea"></div>
+<div id="bar"><span id="grip">⠿</span><button class="y" data-c="y" aria-label="黄"></button><button class="g" data-c="g" aria-label="緑"></button><button class="r" data-c="r" aria-label="赤"></button><button data-c="" aria-label="消す">消</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let doc=load('doc',{src:'',paras:['下の欄にリンクか本文を貼って「表示」を押してください。','文章を長押しで選択してから、ツールバーの色を押すとマーカーが付きます。ツールバーは ⠿ をドラッグして移動できます。']});
+let marks=load('marks',[]), last=null;
+function render(){
+  $('reader').replaceChildren(...doc.paras.map((t,i)=>{
+    const p=document.createElement('p'); p.dataset.i=i; let at=0;
+    marks.filter(m=>m.src===doc.src&&m.text===t).sort((a,b)=>a.s-b.s).forEach(m=>{
+      p.append(t.slice(at,m.s)); const k=document.createElement('mark'); k.className=m.c; k.textContent=t.slice(m.s,m.e); p.append(k); at=m.e;
+    });
+    p.append(t.slice(at)); return p;
+  }));
+  $('list').replaceChildren(...marks.map((m,n)=>{
+    const li=document.createElement('li'),s=document.createElement('span'),k=document.createElement('mark'),b=document.createElement('button');
+    k.className=m.c;k.textContent=m.text.slice(m.s,m.e);s.append(k);b.textContent='削除';
+    b.onclick=()=>{marks.splice(n,1);save('marks',marks);render()};li.append(s,b);return li;
+  }));
+}
+function offsets(){
+  const sel=getSelection(); if(!sel.rangeCount||sel.isCollapsed)return null;
+  const r=sel.getRangeAt(0), out=[];
+  for(const p of $('reader').children){
+    if(!r.intersectsNode(p))continue;
+    const len=p.textContent.length;
+    const pos=(node,off,fallback)=>{if(!p.contains(node))return fallback;const x=document.createRange();x.selectNodeContents(p);x.setEnd(node,off);return x.toString().length};
+    const s=pos(r.startContainer,r.startOffset,0), e=pos(r.endContainer,r.endOffset,len);
+    if(e>s)out.push({text:p.textContent,s,e});
+  }
+  return out.length?out:null;
+}
+document.addEventListener('selectionchange',()=>{const o=offsets(); if(o)last=o});
+$('reader').addEventListener('pointerdown',()=>last=null);
+document.querySelectorAll('#bar button').forEach(b=>{
+  b.onpointerdown=e=>e.preventDefault();
+  b.onclick=()=>{
+    const sel=offsets()||last; if(!sel){$('msg').textContent='先に文章を選択してください';return}
+    for(const x of sel){
+      marks=marks.filter(m=>!(m.src===doc.src&&m.text===x.text&&m.s<x.e&&m.e>x.s));
+      if(b.dataset.c)marks.push({...x,src:doc.src,c:b.dataset.c,date:new Date().toLocaleString('ja-JP')});
+    }
+    last=null;getSelection().removeAllRanges();save('marks',marks);render();$('msg').textContent='';
+  };
+});
+let drag=null;
+$('grip').onpointerdown=e=>{const r=$('bar').getBoundingClientRect();drag=[e.clientX-r.left,e.clientY-r.top];$('grip').setPointerCapture(e.pointerId)};
+$('grip').onpointermove=e=>{if(!drag)return;const b=$('bar');b.style.right='auto';
+  b.style.left=Math.max(0,Math.min(innerWidth-b.offsetWidth,e.clientX-drag[0]))+'px';
+  b.style.top=Math.max(0,Math.min(innerHeight-b.offsetHeight,e.clientY-drag[1]))+'px'};
+$('grip').onpointerup=$('grip').onpointercancel=()=>drag=null;
+function show(src,text){
+  doc={src,paras:text.split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean)};
+  save('doc',doc);last=null;render();$('reader').scrollTop=0;
+}
+const clean=t=>t.replace(/^[\s\S]*?Markdown Content:\s*/,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/^#{1,6}\s+/gm,'').replace(/\*\*|__|`/g,'');
+async function get(url){
+  let t;const limit=new Promise((_,no)=>t=setTimeout(()=>no(new Error('時間切れ')),20000));
+  try{return await Promise.race([limit,(async()=>{const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);return r.text()})()])}
+  finally{clearTimeout(t)}
+}
+function fromHtml(html){
+  const d=new DOMParser().parseFromString(html,'text/html');
+  d.querySelectorAll('script,style,noscript,nav,header,footer,aside,form').forEach(e=>e.remove());
+  d.querySelectorAll('br').forEach(e=>e.replaceWith('\n\n'));
+  d.querySelectorAll('p,div,li,h1,h2,h3').forEach(e=>e.append('\n\n'));
+  const score=new Map();
+  d.querySelectorAll('p,br,div').forEach(e=>{
+    const own=[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent.trim()).join('').length;
+    const box=e.tagName==='P'?e.parentElement:e; if(own>30)score.set(box,(score.get(box)||0)+own);
+  });
+  const best=[...score].sort((a,b)=>b[1]-a[1])[0];
+  return ((best?best[0]:d.body).textContent||'').replace(/[ \t ]+/g,' ').replace(/\n\s*\n\s*/g,'\n\n').trim();
+}
+const routes=[
+  async u=>clean(await get('https://r.jina.ai/'+u)),
+  async u=>fromHtml(await get('https://api.allorigins.win/raw?url='+encodeURIComponent(u)))
+];
+$('input').onsubmit=async e=>{
+  e.preventDefault();const v=$('url').value.trim();if(!v)return;
+  if(!/^https?:\/\/\S+$/i.test(v)){show('',v);$('url').value='';$('msg').textContent='貼り付けた本文を表示しました';return}
+  const why=[];
+  for(const [i,route] of routes.entries()){
+    $('msg').textContent='読み込み中…（経路'+(i+1)+'）';
+    try{const t=await route(v);if(!t.trim())throw new Error('本文なし');show(v,t);$('msg').textContent='';return}
+    catch(err){why.push('経路'+(i+1)+': '+err.message)}
+  }
+  $('msg').textContent='取得できませんでした（'+why.join(' / ')+'）。記事の本文をコピーして、中央の欄に貼り付けてください。';
+};
+$('usePaste').onclick=()=>{const t=$('paste').value.trim();if(t)show($('url').value.trim(),t)};
+$('memo').value=load('memo','');$('memo').oninput=()=>save('memo',$('memo').value);
+function csv(){
+  const q=v=>'"'+String(v).replace(/^[=+\-@\t\r]/,"'$&").replace(/"/g,'""')+'"';
+  const name={y:'黄',g:'緑',r:'赤'};
+  return [['単語','色','前後の文','リンク','日時'],...marks.map(m=>[m.text.slice(m.s,m.e),name[m.c],m.text.slice(Math.max(0,m.s-40),m.e+40),m.src,m.date])].map(r=>r.map(q).join(',')).join('\r\n');
+}
+$('csv').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv()],{type:'text/csv'}));a.download='markers.csv';a.click()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(csv());$('msg').textContent='コピーしました'}catch{$('paste').value=csv();$('paste').closest('details').open=true;$('msg').textContent='貼り付け欄に出力しました。手動でコピーしてください'}};
+
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t.push(c>>>0)}return t})();
+const crc=b=>{let c=~0;for(const x of b)c=crcT[(c^x)&255]^(c>>>8);return ~c>>>0};
+function zip(files){
+  const E=new TextEncoder(),parts=[],cen=[];let off=0;
+  const u16=v=>[v&255,v>>8&255],u32=v=>[v&255,v>>8&255,v>>16&255,v>>>24];
+  for(const [name,txt] of files){
+    const n=E.encode(name),d=E.encode(txt),c=crc(d);
+    const h=new Uint8Array([0x50,0x4b,3,4,...u16(20),...u16(0x800),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(d.length),...u32(d.length),...u16(n.length),...u16(0)]);
+    parts.push(h,n,d);
+    cen.push(new Uint8Array([0x50,0x4b,1,2,...u16(20),...u16(20),...u16(0x800),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(d.length),...u32(d.length),...u16(n.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),n);
+    off+=h.length+n.length+d.length;
+  }
+  const cl=cen.reduce((a,b)=>a+b.length,0);
+  return new Blob([...parts,...cen,new Uint8Array([0x50,0x4b,5,6,0,0,0,0,...u16(files.length),...u16(files.length),...u32(cl),...u32(off),0,0])],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}
+const X=t=>String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const fill={y:'FFE866',g:'A8ECB0',r:'F4B7C0'};
+const run=(t,c,b)=>t?'<w:r><w:rPr>'+(b?'<w:b/>':'')+(c?'<w:shd w:val="clear" w:color="auto" w:fill="'+fill[c]+'"/>':'')+'</w:rPr><w:t xml:space="preserve">'+X(t)+'</w:t></w:r>':'';
+const para=(inner,pb)=>'<w:p>'+(pb?'<w:pPr><w:pageBreakBefore/></w:pPr>':'')+inner+'</w:p>';
+function wordBlob(){
+  let body=para(run('リンク先の本文',null,true));
+  if(doc.src)body+=para(run(doc.src));
+  for(const t of doc.paras){
+    let at=0,inner='';
+    for(const m of marks.filter(m=>m.src===doc.src&&m.text===t).sort((a,b)=>a.s-b.s)){
+      inner+=run(t.slice(at,m.s))+run(t.slice(m.s,m.e),m.c);at=m.e;
+    }
+    body+=para(inner+run(t.slice(at)));
+  }
+  body+=para(run('メモ',null,true),true);
+  for(const line of $('memo').value.split(/\r?\n/))body+=para(run(line));
+  const W='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  return zip([
+    ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document '+W+'><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>']
+  ]);
+}
+$('word').onclick=()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(wordBlob());a.download='markers.docx';a.click();$('msg').textContent='Wordファイルを作成しました'}catch(e){$('msg').textContent='Word出力に失敗しました: '+e.message}};
+
+(()=>{const sp=$('split'),rd=$('reader');let on=false;
+  const set=h=>{const H=innerHeight;h=Math.max(H*.15,Math.min(H*.85,h));rd.style.flex='0 0 '+h+'px';return h};
+  const saved=load('readerH',null);if(saved)set(saved*innerHeight);
+  sp.onpointerdown=e=>{on=true;sp.setPointerCapture(e.pointerId)};
+  sp.onpointermove=e=>{if(on)set(e.clientY-rd.getBoundingClientRect().top-sp.offsetHeight/2)};
+  sp.onpointerup=sp.onpointercancel=()=>{if(!on)return;on=false;save('readerH',rd.offsetHeight/innerHeight)};
+  addEventListener('resize',()=>{const v=load('readerH',null);if(v)set(v*innerHeight)});
+})();
+
+$('pdf').onclick=()=>{
+  const a=$('printArea');a.replaceChildren();
+  const h=t=>{const e=document.createElement('h2');e.textContent=t;return e};
+  a.append(h('リンク先の本文'));
+  if(doc.src){const p=document.createElement('p');p.className='src';p.textContent=doc.src;a.append(p)}
+  for(const p of $('reader').children)a.append(p.cloneNode(true));
+  const m=document.createElement('div');m.className='memo';m.append(h('メモ'));
+  for(const line of $('memo').value.split(/\r?\n/)){const p=document.createElement('p');p.textContent=line||' ';m.append(p)}
+  a.append(m);
+  $('msg').textContent='印刷画面で「PDFとして保存」を選んでください';
+  setTimeout(()=>window.print(),50);
+};
+render();
+</script></body></html>
